@@ -153,7 +153,7 @@ func (app *Server) handleRestAuditlog(w http.ResponseWriter, r *http.Request) {
 // paging styles:
 //   - legacy ?maxresults=N  : the sidebar fetches the N most recent changes.
 //   - ?offset=O&limit=L&q=  : the full-screen modal lazy-loads pages of L rows,
-//     optionally filtered by a server-side search term q.
+//     optionally filtered by q, name, title, type, and inclusive from/to dates.
 //
 // A hard 24-month cap is always applied: per GDPR we never expose personnel
 // change history older than two years, regardless of the requested window. The
@@ -180,6 +180,36 @@ func (app *Server) handleRestChanges(w http.ResponseWriter, r *http.Request) {
 		limit = atoiDefault(q.Get("maxresults"), 0)
 	}
 	search := strings.ToLower(strings.TrimSpace(q.Get("q")))
+	name := strings.ToLower(strings.TrimSpace(q.Get("name")))
+	title := strings.ToLower(strings.TrimSpace(q.Get("title")))
+	changeType := q.Get("type")
+	switch changeType {
+	case "", "Employee", "Title", "Removed":
+	default:
+		app.reqLogger(r).Warn("invalid change history type filter")
+		http.Error(w, "invalid change type", http.StatusBadRequest)
+		return
+	}
+	var from, to time.Time
+	for _, field := range []struct {
+		name  string
+		value *time.Time
+	}{{"from", &from}, {"to", &to}} {
+		if value := q.Get(field.name); value != "" {
+			parsed, err := time.ParseInLocation("2006-01-02", value, app.db.Location())
+			if err != nil {
+				app.reqLogger(r).Warn("invalid change history date filter", "field", field.name)
+				http.Error(w, "dates must use YYYY-MM-DD", http.StatusBadRequest)
+				return
+			}
+			*field.value = parsed
+		}
+	}
+	if !from.IsZero() && !to.IsZero() && from.After(to) {
+		app.reqLogger(r).Warn("reversed change history date range")
+		http.Error(w, "from must be on or before to", http.StatusBadRequest)
+		return
+	}
 
 	entries, err := app.db.ListChangelog(0) // newest first
 	if err != nil {
@@ -187,7 +217,7 @@ func (app *Server) handleRestChanges(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not load changes", http.StatusInternalServerError)
 		return
 	}
-	cutoff := time.Now().AddDate(-2, 0, 0)
+	cutoff := time.Now().In(app.db.Location()).AddDate(-2, 0, 0)
 	out := struct {
 		Changes []map[string]interface{} `json:"changes"`
 		HasMore bool                     `json:"hasMore"`
@@ -201,6 +231,18 @@ func (app *Server) handleRestChanges(w http.ResponseWriter, r *http.Request) {
 		// GDPR hard cap: skip anything older than 24 months.
 		ts := time.Date(e.Year, time.Month(e.Month), e.Day, e.Hour, e.Minute, 0, 0, cutoff.Location())
 		if ts.Before(cutoff) {
+			continue
+		}
+		if (!from.IsZero() && ts.Before(from)) || (!to.IsZero() && !ts.Before(to.AddDate(0, 0, 1))) {
+			continue
+		}
+		if changeType != "" && e.Type != changeType {
+			continue
+		}
+		if name != "" && !strings.Contains(strings.ToLower(e.Name), name) {
+			continue
+		}
+		if title != "" && !strings.Contains(strings.ToLower(e.Newvalue+" "+e.Oldvalue), title) {
 			continue
 		}
 		if search != "" {
@@ -227,6 +269,8 @@ func (app *Server) handleRestChanges(w http.ResponseWriter, r *http.Request) {
 			"oldvalue":  e.Oldvalue,
 			"newvalue":  e.Newvalue,
 			"timestamp": formatChangeTimestamp(e),
+			"date":      ts.Format("2006-01-02"),
+			"time":      ts.Format("15:04"),
 			"id":        len(entries) - i, // stable descending id
 		})
 	}

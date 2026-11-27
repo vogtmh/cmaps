@@ -356,19 +356,60 @@
   <div id="announcementbar_body" class="announcementbar_body"></div>
 </div>
 <div id="changesModal" class="changes-modal" style="display:none;">
-  <div class="changes-modal-inner">
+  <div class="changes-modal-inner" role="dialog" aria-modal="true" aria-labelledby="changesTitle">
     <div class="changes-modal-head">
-      <h2 class="changes-modal-title">Recent changes</h2>
-      <input type="text" id="changesSearch" class="changes-search" placeholder="Search name or title&hellip;" oninput="filterChanges()" autocomplete="off" />
+      <div>
+        <div class="changes-eyebrow">{{.AppTitle}} / Personnel</div>
+        <h2 id="changesTitle" class="changes-modal-title">Recent changes</h2>
+        <p class="changes-subtitle">A record of new people, title updates and map removals.</p>
+      </div>
       <button type="button" class="changes-close" onclick="closeChangesModal()" aria-label="Close">&times;</button>
     </div>
-    {{if ge .PermAdmin 2}}
     <div class="changes-filters">
-      <label><input type="checkbox" id="changesIncludeRemoved" onchange="resetChangesList()" /> Include removed people</label>
+      <div class="changes-field-grid">
+        <label class="changes-field"><span>Name</span><input type="search" id="changesName" placeholder="Find a person&hellip;" oninput="filterChanges()" autocomplete="off" /></label>
+        <label class="changes-field"><span>Title</span><input type="search" id="changesTitleFilter" placeholder="Current or previous title&hellip;" oninput="filterChanges()" autocomplete="off" /></label>
+        <label class="changes-field"><span>Change type</span>
+          <select id="changesType" onchange="resetChangesList()">
+            <option value="">All types</option>
+            <option value="Employee">New</option>
+            <option value="Title">Title</option>
+            {{if ge .PermAdmin 2}}<option value="Removed" id="changesRemovedOption" disabled>Removed (enable toggle)</option>{{end}}
+          </select>
+        </label>
+      </div>
+      <div class="changes-date-toolbar">
+        <div class="changes-dates">
+          <label class="changes-field"><span>From</span><input type="date" id="changesFrom" onchange="changeCustomDateRange()" aria-describedby="changesDateError" /></label>
+          <label class="changes-field"><span>To</span><input type="date" id="changesTo" onchange="changeCustomDateRange()" aria-describedby="changesDateError" /></label>
+        </div>
+        <div class="changes-presets" role="group" aria-label="Quick date ranges">
+          <button type="button" data-changes-range="7d" aria-pressed="false" onclick="setChangesRange('7d')">Last 7 days</button>
+          <button type="button" data-changes-range="1m" aria-pressed="false" onclick="setChangesRange('1m')">Last 1 month</button>
+          <button type="button" data-changes-range="3m" aria-pressed="false" onclick="setChangesRange('3m')">Last 3 months</button>
+          <button type="button" data-changes-range="6m" aria-pressed="false" onclick="setChangesRange('6m')">Last 6 months</button>
+          <button type="button" data-changes-range="1y" aria-pressed="false" onclick="setChangesRange('1y')">Last 1 year</button>
+          <button type="button" data-changes-range="all" aria-pressed="false" onclick="setChangesRange('all')">All</button>
+        </div>
+        {{if ge .PermAdmin 2}}
+        <label class="changes-toggle"><input type="checkbox" role="switch" id="changesIncludeRemoved" onchange="changeRemovedFilter()" /><span class="changes-toggle-track" aria-hidden="true"></span><span>Include removed</span></label>
+        {{end}}
+      </div>
+      <p id="changesDateError" class="changes-date-error" role="alert" hidden></p>
     </div>
-    {{end}}
-    <div id="changesList" class="changes-list"></div>
-    <div class="changes-modal-foot">Showing personnel changes from the last 24 months.</div>
+    <div class="changes-result-bar">
+      <span id="changesCount" role="status" aria-live="polite"></span>
+      <button type="button" onclick="resetChangesFilters()">Reset filters</button>
+    </div>
+    <div id="changesList" class="changes-list" tabindex="0" role="region" aria-label="Scrollable personnel changes">
+      <table class="changes-table">
+        <caption class="changes-visually-hidden">Personnel changes, newest first</caption>
+        <colgroup><col style="width:25%"><col style="width:12%"><col style="width:22%"><col style="width:24%"><col style="width:17%"></colgroup>
+        <thead><tr><th scope="col">Person</th><th scope="col">Type</th><th scope="col">Previous title</th><th scope="col">Current title / status</th><th scope="col" aria-sort="descending">Detected on</th></tr></thead>
+        <tbody id="changesTableBody"></tbody>
+      </table>
+    </div>
+    <div class="changes-modal-foot">History limited to 24 months. &ldquo;Removed&rdquo; means removed from map.</div>
   </div>
 </div>
 

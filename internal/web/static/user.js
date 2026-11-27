@@ -3017,9 +3017,10 @@ var changesPageSize = 50;   // rows fetched per request
 var changesOffset = 0;      // server offset of the next page
 var changesHasMore = true;  // whether the server has more rows to send
 var changesLoading = false; // a page request is currently in flight
-var changesQuery = '';      // active server-side search term
 var changesReqToken = 0;    // guards against stale/out-of-order responses
 var changesSearchTimer = null; // debounce timer for the search box
+var changesError = '';
+var changesPreviousFocus = null;
 
 // Fill the announcement sidebar with the most recent changes and keep the header
 // glow indicator in sync. The full list (24-month-capped server-side) can be
@@ -3083,44 +3084,28 @@ function updateChangeTracker() {
   });
 }
 
-// buildChangeRow creates a single change list entry as a DOM node. User-supplied
-// fields (from the LDAP mirror) are inserted via textContent to stay XSS-safe.
+// Directory values are inserted as text, never interpreted as HTML.
 function buildChangeRow(c) {
-  var a = document.createElement(c.type === 'Removed' ? 'div' : 'a');
-  a.className = 'changerow';
-  if (c.type !== 'Removed') {
-    a.href = root + '?findme=' + encodeURIComponent(c.fullname || '');
-  }
-
-  var av = document.createElement('div');
-  av.className = 'changerow-avatar';
-  av.style.backgroundImage = 'url(avatarcache/' + (c.avatar || '') + '.jpg), url(images/noavatar2.png)';
-  a.appendChild(av);
-
-  var main = document.createElement('div');
-  main.className = 'changerow-main';
-  var name = document.createElement('div');
+  var row = document.createElement('tr');
+  var personCell = document.createElement('td');
+  var person = document.createElement('div');
+  person.className = 'changes-person';
+  var avatar = document.createElement('span');
+  avatar.className = 'changerow-avatar';
+  avatar.style.backgroundImage = 'url(avatarcache/' + encodeURIComponent(c.avatar || '') + '.jpg), url(images/noavatar2.png)';
+  avatar.setAttribute('aria-hidden', 'true');
+  var name = document.createElement(c.type === 'Removed' ? 'span' : 'a');
   name.className = 'changerow-name';
   name.textContent = c.fullname || '';
-  main.appendChild(name);
-  var val = document.createElement('div');
-  val.className = 'changerow-value';
-  val.textContent = c.type === 'Removed' ? 'Removed from map' : (c.newvalue || '');
-  main.appendChild(val);
-  if ((c.type === 'Title' || c.type === 'Removed') && c.oldvalue) {
-    var old = document.createElement('div');
-    old.className = 'changerow-old';
-    old.textContent = c.oldvalue;
-    main.appendChild(old);
+  if (c.type !== 'Removed') {
+    name.href = root + '?findme=' + encodeURIComponent(c.fullname || '');
   }
-  a.appendChild(main);
+  person.appendChild(avatar);
+  person.appendChild(name);
+  personCell.appendChild(person);
+  row.appendChild(personCell);
 
-  var meta = document.createElement('div');
-  meta.className = 'changerow-meta';
-  var date = document.createElement('div');
-  date.className = 'changerow-date';
-  date.textContent = c.timestamp || '';
-  meta.appendChild(date);
+  var typeCell = document.createElement('td');
   var type = document.createElement('span');
   if (c.type === 'Title') {
     type.className = 'changerow-type changerow-type-title';
@@ -3134,108 +3119,229 @@ function buildChangeRow(c) {
     type.className = 'changerow-type changerow-type-new';
     type.textContent = 'New';
   }
-  meta.appendChild(type);
-  a.appendChild(meta);
+  typeCell.appendChild(type);
+  row.appendChild(typeCell);
 
-  return a;
+  var old = document.createElement('td');
+  old.className = 'changerow-old';
+  old.textContent = c.type === 'Employee' ? '-' : (c.oldvalue || '-');
+  row.appendChild(old);
+  var current = document.createElement('td');
+  current.textContent = c.type === 'Removed' ? 'Removed from map' : (c.newvalue || '-');
+  if (c.type === 'Removed') { current.className = 'changes-removed-value'; }
+  row.appendChild(current);
+
+  var date = document.createElement('td');
+  date.className = 'changerow-date';
+  if (c.date && c.time) {
+    var detected = document.createElement('time');
+    detected.dateTime = c.date + 'T' + c.time;
+    detected.textContent = new Date(c.date + 'T12:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+    var clock = document.createElement('span');
+    clock.className = 'changerow-time';
+    clock.textContent = c.time;
+    detected.appendChild(clock);
+    date.appendChild(detected);
+  } else {
+    date.textContent = c.timestamp || '';
+  }
+  row.appendChild(date);
+  return row;
 }
 
-// renderChanges (re)builds the modal list from changesData. Rows are loaded
-// page-by-page from the server (see loadMoreChanges), so this just renders what
-// has been fetched so far plus the loading/empty footer state.
 function renderChanges() {
-  var list = document.getElementById('changesList');
-  if (!list) { return; }
-  list.innerHTML = '';
+  var body = document.getElementById('changesTableBody');
+  if (!body) { return; }
+  body.replaceChildren();
   for (var i = 0; i < changesData.length; i++) {
-    list.appendChild(buildChangeRow(changesData[i]));
+    body.appendChild(buildChangeRow(changesData[i]));
   }
-  var status = document.createElement('div');
-  status.id = 'changesStatus';
+  var statusRow = document.createElement('tr');
+  var status = document.createElement('td');
+  status.colSpan = 5;
   status.className = 'changes-empty';
-  if (changesLoading) {
+  if (changesError) {
+    status.textContent = changesError;
+    var retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'changes-retry';
+    retry.textContent = 'Retry';
+    retry.onclick = function() { changesHasMore = true; loadMoreChanges(); };
+    status.appendChild(retry);
+  }
+  else if (!document.getElementById('changesDateError').hidden) {
+    status.textContent = 'Choose a valid date range to continue.';
+  }
+  else if (changesLoading) {
     status.textContent = 'Loading\u2026';
   }
   else if (changesData.length === 0) {
-    status.textContent = changesQuery ? 'No changes match your search.' : 'No changes in the last 24 months.';
+    status.textContent = 'No changes match these filters.';
   }
-  else if (!changesHasMore) {
-    status.textContent = 'End of list.';
+  else {
+    status.textContent = changesHasMore ? 'Scroll for more changes.' : 'End of list.';
   }
-  list.appendChild(status);
+  statusRow.appendChild(status);
+  body.appendChild(statusRow);
+  document.getElementById('changesCount').textContent = changesData.length.toLocaleString()
+    + (changesHasMore || changesError || changesLoading ? ' changes loaded' : ' matching changes');
 }
 
-// loadMoreChanges fetches the next page of changes from the server and appends
-// it to changesData. Guarded so only one request runs at a time.
 function loadMoreChanges() {
   if (changesLoading || !changesHasMore) { return; }
   changesLoading = true;
+  changesError = '';
   var reqToken = ++changesReqToken;
   var includeRemoved = document.getElementById('changesIncludeRemoved');
+  var query = { limit: changesPageSize, offset: changesOffset };
+  var fields = { name: 'changesName', title: 'changesTitleFilter', type: 'changesType', from: 'changesFrom', to: 'changesTo' };
+  Object.keys(fields).forEach(function(key) {
+    query[key] = document.getElementById(fields[key]).value.trim();
+  });
+  if (includeRemoved && includeRemoved.checked) { query.includeRemoved = '1'; }
   renderChanges();
   $.ajax({
-    url: 'rest/changes/?limit=' + changesPageSize + '&offset=' + changesOffset + '&q=' + encodeURIComponent(changesQuery)
-      + (includeRemoved && includeRemoved.checked ? '&includeRemoved=1' : ''),
+    url: 'rest/changes/?' + $.param(query),
     async: true,
     type: 'get',
     dataType: 'JSON',
     success: function(result){
       // Ignore stale responses from a superseded search.
       if (reqToken !== changesReqToken) { return; }
-      var page = (result && result.changes) ? result.changes : [];
-      changesData = changesData.concat(page);
-      changesOffset += page.length;
-      changesHasMore = !!(result && result.hasMore);
+      if (!result || !Array.isArray(result.changes) || typeof result.hasMore !== 'boolean') {
+        changesError = 'Could not load changes: invalid response.';
+        changesHasMore = false;
+      } else {
+        changesData = changesData.concat(result.changes);
+        changesOffset += result.changes.length;
+        changesHasMore = result.hasMore;
+      }
       changesLoading = false;
       renderChanges();
     },
-    error: function(){
+    error: function(xhr){
       if (reqToken !== changesReqToken) { return; }
       changesLoading = false;
       changesHasMore = false;
-      var list = document.getElementById('changesList');
-      if (list && changesData.length === 0) {
-        list.innerHTML = '<div class="changes-empty">Could not load changes.</div>';
-      }
+      changesError = xhr.status === 403 ? 'You do not have permission to view removed history.' : 'Could not load changes.';
+      renderChanges();
     }
   });
 }
 
-// resetChangesList clears the loaded data and starts loading from the top for
-// the current search query.
 function resetChangesList() {
+  if (changesSearchTimer) { clearTimeout(changesSearchTimer); changesSearchTimer = null; }
   changesData = [];
   changesOffset = 0;
   changesHasMore = true;
   changesLoading = false;
+  changesError = '';
   changesReqToken++;
+  var from = document.getElementById('changesFrom');
+  var to = document.getElementById('changesTo');
+  var invalid = !from.validity.valid || !to.validity.valid || (from.value && to.value && from.value > to.value);
+  var error = document.getElementById('changesDateError');
+  error.hidden = !invalid;
+  error.textContent = invalid ? 'Choose a range within the last 24 months. From must be on or before To.' : '';
+  from.setAttribute('aria-invalid', String(!!invalid));
+  to.setAttribute('aria-invalid', String(!!invalid));
+  document.getElementById('changesList').scrollTop = 0;
+  if (invalid) { changesHasMore = false; }
   renderChanges();
-  loadMoreChanges();
+  if (!invalid) { loadMoreChanges(); }
 }
 
-// filterChanges re-runs the search server-side (debounced) so it covers the
-// whole 24-month data set, not just the pages loaded so far.
 function filterChanges() {
-  var search = document.getElementById('changesSearch');
-  changesQuery = search ? search.value.trim() : '';
+  changesReqToken++;
+  changesData = [];
+  changesLoading = true;
+  changesError = '';
+  renderChanges();
   if (changesSearchTimer) { clearTimeout(changesSearchTimer); }
   changesSearchTimer = setTimeout(resetChangesList, 250);
 }
 
-// openChangesModal shows the full-screen modal and lazy-loads the change list
-// (server-side 24-month-capped) page by page, then clears the header glow.
+function changesDateValue(date) {
+  return date.getFullYear() + '-' + ('0' + (date.getMonth() + 1)).slice(-2) + '-' + ('0' + date.getDate()).slice(-2);
+}
+
+function changesMonthsAgo(today, months) {
+  var from = new Date(today);
+  from.setDate(1);
+  from.setMonth(from.getMonth() - months);
+  from.setDate(Math.min(today.getDate(), new Date(from.getFullYear(), from.getMonth() + 1, 0).getDate()));
+  return from;
+}
+
+function markChangesRange(range) {
+  document.querySelectorAll('[data-changes-range]').forEach(function(button) {
+    button.setAttribute('aria-pressed', String(button.dataset.changesRange === range));
+  });
+}
+
+function setChangesRange(range) {
+  var today = new Date();
+  today.setHours(0, 0, 0, 0);
+  var from;
+  if (range === '7d') {
+    from = new Date(today);
+    from.setDate(from.getDate() - 6);
+  } else {
+    var months = { '1m': 1, '3m': 3, '6m': 6, '1y': 12, 'all': 24 };
+    from = changesMonthsAgo(today, months[range]);
+  }
+  var fromInput = document.getElementById('changesFrom');
+  var toInput = document.getElementById('changesTo');
+  [fromInput, toInput].forEach(function(input) {
+    input.min = changesDateValue(changesMonthsAgo(today, 24));
+    input.max = changesDateValue(today);
+  });
+  fromInput.value = changesDateValue(from);
+  toInput.value = changesDateValue(today);
+  markChangesRange(range);
+  resetChangesList();
+}
+
+function changeCustomDateRange() {
+  markChangesRange('');
+  resetChangesList();
+}
+
+function updateChangesRemovedOption() {
+  var toggle = document.getElementById('changesIncludeRemoved');
+  var option = document.getElementById('changesRemovedOption');
+  if (!toggle || !option) { return; }
+  option.disabled = !toggle.checked;
+  option.textContent = toggle.checked ? 'Removed' : 'Removed (enable toggle)';
+  if (!toggle.checked && document.getElementById('changesType').value === 'Removed') {
+    document.getElementById('changesType').value = '';
+  }
+}
+
+function changeRemovedFilter() {
+  updateChangesRemovedOption();
+  resetChangesList();
+}
+
+function resetChangesFilters() {
+  ['changesName', 'changesTitleFilter', 'changesType'].forEach(function(id) {
+    document.getElementById(id).value = '';
+  });
+  var toggle = document.getElementById('changesIncludeRemoved');
+  if (toggle) { toggle.checked = false; }
+  updateChangesRemovedOption();
+  setChangesRange('3m');
+}
+
 function openChangesModal() {
   var modal = document.getElementById('changesModal');
   if (!modal) { return; }
   $("#addressbook").hide();
   $("#settingspanel").hide();
-  var search = document.getElementById('changesSearch');
-  if (search) { search.value = ''; }
-  var includeRemoved = document.getElementById('changesIncludeRemoved');
-  if (includeRemoved) { includeRemoved.checked = false; }
-  changesQuery = '';
+  changesPreviousFocus = document.activeElement;
   modal.style.display = 'flex';
-  resetChangesList();
+  resetChangesFilters();
+  document.getElementById('changesName').focus();
   // Mark the current newest change as seen and stop the icon glowing.
   document.cookie = "announcecookie=" + announceLive + '; expires=Fri, 31 Dec 9999 23:59:59 GMT; SameSite=Lax';
   announceValue = announceLive;
@@ -3244,7 +3350,12 @@ function openChangesModal() {
 
 function closeChangesModal() {
   var modal = document.getElementById('changesModal');
-  if (modal) { modal.style.display = 'none'; }
+  if (modal && modal.style.display !== 'none') {
+    modal.style.display = 'none';
+    changesReqToken++;
+    if (changesSearchTimer) { clearTimeout(changesSearchTimer); changesSearchTimer = null; }
+    if (changesPreviousFocus) { changesPreviousFocus.focus(); }
+  }
 }
 
 // ---- Avatar crop / rotate dialog (Cropper.js + optional HEIC decode) ----
@@ -3682,6 +3793,20 @@ $(function() {
   });
   $(document).on("keydown", function(e) {
     if (e.key === "Escape") { closeChangesModal(); }
+    var modal = document.getElementById('changesModal');
+    if (e.key === 'Tab' && modal && modal.style.display !== 'none') {
+      var focusable = Array.from(modal.querySelectorAll('button, input, select, a[href], [tabindex="0"]'))
+        .filter(function(element) { return !element.disabled && element.getClientRects().length > 0; });
+      var first = focusable[0];
+      var last = focusable[focusable.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
   });
 
   // File type validation

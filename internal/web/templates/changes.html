@@ -30,7 +30,7 @@
     <option value="10000">10000</option>
   </select>
   {{if .CanIncludeRemoved}}
-  <label><input type="checkbox" id="includeRemoved" onchange="updateChangesOverview();" /> Include removed people</label>
+  <label class="changes-toggle"><input type="checkbox" role="switch" id="includeRemoved" onchange="updateChangesOverview();" /><span class="changes-toggle-track" aria-hidden="true"></span><span>Include removed</span></label>
   {{end}}
   <img src="images/activity_on.gif" id="activity" style="height:30px; float:right; margin-top: 15px; margin-right:20px; display: none;">
 </div>

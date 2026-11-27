@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -138,7 +139,120 @@ func TestRemovedChangesSearchPagingAndAge(t *testing.T) {
 	}
 }
 
-func TestRemovalCheckboxVisibility(t *testing.T) {
+func TestChangesColumnFiltersAndInclusiveDates(t *testing.T) {
+	app := newTestApp(t)
+	from := time.Now().In(app.db.Location()).AddDate(0, 0, -5)
+	to := from.AddDate(0, 0, 2)
+	add := func(date time.Time, hour, minute int, name, typ, old, current string) {
+		t.Helper()
+		if err := app.db.AddChangelog(store.ChangelogEntry{
+			Year: date.Year(), Month: int(date.Month()), Day: date.Day(), Hour: hour, Minute: minute,
+			Name: name, Type: typ, Oldvalue: old, Newvalue: current,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(from.AddDate(0, 0, -1), 23, 59, "Jane Example", "Title", "Engineer", "Too early")
+	add(from, 0, 0, "Jane Example", "Title", "Engineer", "Senior Engineer")
+	add(from, 12, 0, "Alex Example", "Title", "Engineer", "Senior Engineer")
+	add(from, 13, 0, "Jane Example", "Employee", "none", "Engineer")
+	add(from, 14, 0, "Jane Example", "Title", "Designer", "Lead Designer")
+	add(to, 23, 59, "Jane Example", "Title", "Principal Engineer", "Engineering Manager")
+	add(to.AddDate(0, 0, 1), 0, 0, "Jane Example", "Title", "Engineer", "Too late")
+	base := url.Values{
+		"from": {from.Format("2006-01-02")}, "to": {to.Format("2006-01-02")},
+		"name": {" JANE "}, "title": {"ENGINEER"}, "type": {"Title"}, "limit": {"1"},
+	}
+	for _, tc := range []struct {
+		name    string
+		change  url.Values
+		current string
+		more    bool
+	}{
+		{name: "combined filters before paging", current: "Engineering Manager", more: true},
+		{name: "second page", change: url.Values{"offset": {"1"}}, current: "Senior Engineer"},
+		{name: "previous title searchable", change: url.Values{"title": {"principal"}}, current: "Engineering Manager"},
+		{name: "name is not a title search", change: url.Values{"name": {"engineer"}}},
+		{name: "title is not a name search", change: url.Values{"title": {"jane"}}},
+		{name: "new person type", change: url.Values{"type": {"Employee"}}, current: "Engineer"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			query := url.Values{}
+			for key, value := range base {
+				query[key] = value
+			}
+			for key, value := range tc.change {
+				query[key] = value
+			}
+			w := httptest.NewRecorder()
+			app.handleRestChanges(w, httptest.NewRequest(http.MethodGet, "/rest/changes/?"+query.Encode(), nil))
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d: %s", w.Code, w.Body.String())
+			}
+			var response struct {
+				Changes []struct {
+					Newvalue string
+					Date     string
+					Time     string
+				}
+				HasMore bool
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+				t.Fatal(err)
+			}
+			want := 0
+			if tc.current != "" {
+				want = 1
+			}
+			if len(response.Changes) != want || response.HasMore != tc.more {
+				t.Fatalf("unexpected page: %s", w.Body.String())
+			}
+			if want == 1 && response.Changes[0].Newvalue != tc.current {
+				t.Fatalf("wrong result: %s", w.Body.String())
+			}
+			if tc.current == "Engineering Manager" && (response.Changes[0].Date != to.Format("2006-01-02") || response.Changes[0].Time != "23:59") {
+				t.Errorf("table timestamp lost date or minutes: %s", w.Body.String())
+			}
+		})
+	}
+}
+
+func TestChangesRejectInvalidFilters(t *testing.T) {
+	app := newTestApp(t)
+	for _, query := range []string{
+		"from=not-a-date", "to=2026-02-30", "from=2026-1-2",
+		"from=2026-11-27&to=2026-11-26", "type=Name",
+	} {
+		w := httptest.NewRecorder()
+		app.handleRestChanges(w, httptest.NewRequest(http.MethodGet, "/rest/changes/?"+query, nil))
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("%s: status=%d, want 400", query, w.Code)
+		}
+	}
+}
+
+func TestChangesDateFiltersCannotBypassHistoryCap(t *testing.T) {
+	app := newTestApp(t)
+	now := time.Now().In(app.db.Location())
+	for _, years := range []int{1, 3} {
+		if err := app.db.AddChangelog(store.ChangelogEntry{
+			Year: now.Year() - years, Month: int(now.Month()), Day: now.Day(), Type: "Employee",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := httptest.NewRecorder()
+	app.handleRestChanges(w, httptest.NewRequest(http.MethodGet, "/rest/changes/?from=2000-01-01&to=2099-12-31", nil))
+	var response struct{ Changes []store.ChangelogEntry }
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != http.StatusOK || len(response.Changes) != 1 {
+		t.Fatalf("date filter bypassed history limit: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestRemovalToggleVisibility(t *testing.T) {
 	tmpl, err := template.New("").Funcs(template.FuncMap{
 		"ucfirst": ucfirst, "assetver": func() string { return "test" },
 	}).ParseFS(templateFS, "templates/*.html")

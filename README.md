@@ -26,9 +26,15 @@ PHP version; only the server side was rewritten.
 
 The changelog shows new people and title changes by default. Superadmins
 (admin-panel write permission, including the break-glass admin) can enable
-**Include removed people** in the change browser to also see **Removed** entries.
+the **Include removed** toggle in the change browser to also see **Removed** entries.
 Removal history is checked server-side and is never included in the normal
 announcement sidebar.
+
+The table supports separate name, title (previous or current), and change-type
+filters, plus inclusive From/To dates. Quick ranges cover the last 7 days,
+1/3/6 months, 1 year, and **All** available history (still limited to 24 months).
+The browser initially shows the last 3 months. Filters apply server-side before
+pagination, so they search the complete selected period, not just loaded rows.
 
 LDAP and EntraID syncs record a removal when someone disappears from all enabled
 directory sources participating in desk assignment. Losing just one of several
