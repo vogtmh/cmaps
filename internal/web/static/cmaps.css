@@ -1697,6 +1697,16 @@ pre, code, kbd, samp, tt { font-family: inherit; }
     padding: 12px 16px;
 }
 
+.changes-filters {
+    padding: 10px 20px;
+    font-size: 14px;
+}
+
+.changes-filters label,
+.changes-filters input {
+    cursor: pointer;
+}
+
 .changes-modal-foot {
     padding: 12px 20px;
     font-size: 12px;
@@ -1785,6 +1795,10 @@ pre, code, kbd, samp, tt { font-family: inherit; }
 
 .changerow-type-new {
     background-color: #00A000;
+}
+
+.changerow-type-removed {
+    background-color: #a63b32;
 }
 
 .notifybadge {

@@ -382,6 +382,10 @@ func (app *Server) handleRestLdap(w http.ResponseWriter, r *http.Request) {
 			srcs, _ := app.db.ListLdapSources()
 			for _, s := range srcs {
 				if s.ID == id {
+					if s.Disabled {
+						http.Error(w, "connection is disabled", http.StatusConflict)
+						return
+					}
 					// If the per-source buckets have not been seeded yet (fresh
 					// upgrade), fall back to a full sync so we never publish a
 					// mirror built from just one source (which would drop the
@@ -408,8 +412,16 @@ func (app *Server) handleRestLdap(w http.ResponseWriter, r *http.Request) {
 						http.Error(w, err.Error(), http.StatusInternalServerError)
 						return
 					}
-					_ = app.db.PutSourceDir(s.ID, dir)
-					_ = app.db.PutSourceMirror("ldap", s.ID, users)
+					if err := app.db.PutSourceDir(s.ID, dir); err != nil {
+						app.reqLogger(r).Error("writing LDAP source directory", "err", err)
+						http.Error(w, "could not save directory", http.StatusInternalServerError)
+						return
+					}
+					if err := app.db.SyncSourceMirrors([]store.SourceMirror{{Kind: "ldap", ID: s.ID, Users: users}}); err != nil {
+						app.reqLogger(r).Error("writing LDAP source mirror", "err", err)
+						http.Error(w, "could not save directory", http.StatusInternalServerError)
+						return
+					}
 					s.LastSync = nowTimestamp()
 					_ = app.db.PutLdapSource(s)
 					count, err := app.dir.RebuildLdapMirror(true)

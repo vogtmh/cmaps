@@ -362,6 +362,11 @@
       <input type="text" id="changesSearch" class="changes-search" placeholder="Search name or title&hellip;" oninput="filterChanges()" autocomplete="off" />
       <button type="button" class="changes-close" onclick="closeChangesModal()" aria-label="Close">&times;</button>
     </div>
+    {{if ge .PermAdmin 2}}
+    <div class="changes-filters">
+      <label><input type="checkbox" id="changesIncludeRemoved" onchange="resetChangesList()" /> Include removed people</label>
+    </div>
+    {{end}}
     <div id="changesList" class="changes-list"></div>
     <div class="changes-modal-foot">Showing personnel changes from the last 24 months.</div>
   </div>

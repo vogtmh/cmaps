@@ -1156,14 +1156,21 @@ func (db *DB) DeleteUser(username string) error { return DeleteKey(db, BucketUse
 
 func (db *DB) AddChangelog(e ChangelogEntry) error {
 	return db.bolt.Update(func(tx *bolt.Tx) error {
-		bkt := tx.Bucket(BucketChangelog)
-		seq, _ := bkt.NextSequence()
-		data, err := json.Marshal(e)
-		if err != nil {
-			return err
-		}
-		return bkt.Put(SeqKey(seq), data)
+		return addChangelog(tx, e)
 	})
+}
+
+func addChangelog(tx *bolt.Tx, e ChangelogEntry) error {
+	bkt := tx.Bucket(BucketChangelog)
+	seq, err := bkt.NextSequence()
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(e)
+	if err != nil {
+		return err
+	}
+	return bkt.Put(SeqKey(seq), data)
 }
 
 // ListChangelog returns entries newest-first.

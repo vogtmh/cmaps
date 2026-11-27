@@ -22,6 +22,27 @@ PHP version; only the server side was rewritten.
 - **AD/LDAP sync** runs on a schedule and on demand from the admin panel.
 - **Robin meeting-room** integration for live room availability.
 
+## Personnel changelog
+
+The changelog shows new people and title changes by default. Superadmins
+(admin-panel write permission, including the break-glass admin) can enable
+**Include removed people** in the change browser to also see **Removed** entries.
+Removal history is checked server-side and is never included in the normal
+announcement sidebar.
+
+LDAP and EntraID syncs record a removal when someone disappears from all enabled
+directory sources participating in desk assignment. Losing just one of several
+placements, moving desks, or deleting/disabling/excluding a source does not itself
+record a personnel removal. Robin occupancy and manually edited desk labels are
+not tracked. **Removed from map** does not imply that someone left the company.
+The date is when synchronization detected the removal, not a departure date.
+
+Tracking starts with existing per-source snapshots (or the first successful sync
+for a new source); earlier removals cannot be reconstructed. Entries retain the
+last known name, identifier, and title. Like other personnel changes, removals are
+only visible for 24 months; this visibility limit does not purge stored records.
+Confirm the personnel-data retention policy with the responsible data owner.
+
 ## Configuration
 
 `config.json` lives next to the executable. Only a few bootstrap settings live

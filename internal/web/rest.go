@@ -148,7 +148,8 @@ func (app *Server) handleRestAuditlog(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]interface{}{"entries": items, "hasMore": hasMore})
 }
 
-// handleRestChanges serves /rest/changes (Title/Employee only). It supports two
+// handleRestChanges serves /rest/changes (Title/Employee by default). Removed
+// entries require both includeRemoved=1 and superadmin permission. It supports two
 // paging styles:
 //   - legacy ?maxresults=N  : the sidebar fetches the N most recent changes.
 //   - ?offset=O&limit=L&q=  : the full-screen modal lazy-loads pages of L rows,
@@ -159,6 +160,16 @@ func (app *Server) handleRestAuditlog(w http.ResponseWriter, r *http.Request) {
 // response includes "hasMore" so the client knows whether to keep loading.
 func (app *Server) handleRestChanges(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	includeRemoved := q.Get("includeRemoved") == "1"
+	if includeRemoved {
+		sess, ok := app.currentSession(r)
+		if !ok || app.permLevel(sess, "adminpanel") < 2 {
+			app.reqLogger(r).Warn("removed personnel history access denied")
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Cache-Control", "private, no-store")
+	}
 	offset := atoiDefault(q.Get("offset"), 0)
 	if offset < 0 {
 		offset = 0
@@ -170,7 +181,12 @@ func (app *Server) handleRestChanges(w http.ResponseWriter, r *http.Request) {
 	}
 	search := strings.ToLower(strings.TrimSpace(q.Get("q")))
 
-	entries, _ := app.db.ListChangelog(0) // newest first
+	entries, err := app.db.ListChangelog(0) // newest first
+	if err != nil {
+		app.reqLogger(r).Error("loading change history", "err", err)
+		http.Error(w, "could not load changes", http.StatusInternalServerError)
+		return
+	}
 	cutoff := time.Now().AddDate(-2, 0, 0)
 	out := struct {
 		Changes []map[string]interface{} `json:"changes"`
@@ -179,7 +195,7 @@ func (app *Server) handleRestChanges(w http.ResponseWriter, r *http.Request) {
 
 	matched := 0 // count of rows passing all filters (across the whole set)
 	for i, e := range entries {
-		if e.Type != "Title" && e.Type != "Employee" {
+		if e.Type != "Title" && e.Type != "Employee" && !(includeRemoved && e.Type == "Removed") {
 			continue
 		}
 		// GDPR hard cap: skip anything older than 24 months.

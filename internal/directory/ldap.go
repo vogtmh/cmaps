@@ -92,6 +92,7 @@ func (s *Syncer) RunADSyncProg(prog *progress.Progress) (int, error) {
 
 	now := time.Now().In(s.DB.Location())
 	debug := ADSyncDebug{When: now.Format("2006-01-02 15:04:05")}
+	var mirrors []store.SourceMirror
 
 	for _, src := range sources {
 		if prog != nil {
@@ -116,22 +117,25 @@ func (s *Syncer) RunADSyncProg(prog *progress.Progress) (int, error) {
 				dbg.Connected, dbg.Bound, dbg.EntriesFound, dbg.Mirrored)
 		}
 
-		// Store this source's data in its own bucket (combine-on-write).
 		if err := s.DB.PutSourceDir(src.ID, dirUsers); err != nil {
-			s.logger().Error("AD sync: write source directory", "source", src.Description, "err", err)
+			return 0, fmt.Errorf("writing source directory: %w", err)
 		}
-		if err := s.DB.PutSourceMirror("ldap", src.ID, users); err != nil {
-			s.logger().Error("AD sync: write source mirror", "source", src.Description, "err", err)
-		}
+		mirrors = append(mirrors, store.SourceMirror{Kind: "ldap", ID: src.ID, Users: users})
 
+		if prog != nil {
+			prog.Step("")
+		}
+	}
+
+	if err := s.DB.SyncSourceMirrors(mirrors); err != nil {
+		return 0, fmt.Errorf("writing source mirrors: %w", err)
+	}
+	for _, src := range sources {
 		src.LastSync = now.Format("2006-01-02 15:04:05")
 		if err := s.DB.PutLdapSource(src); err != nil {
 			s.logger().Error("AD sync: update LastSync", "source", src.Description, "err", err)
 		}
 		_ = s.DB.AuditLog("LDAP", "System", src.Description+" has been synced.")
-		if prog != nil {
-			prog.Step("")
-		}
 	}
 
 	// Recombine all per-source mirrors into the shared caches. The very first

@@ -461,6 +461,7 @@ func (s *Syncer) RunEntraSyncProg(prog *progress.Progress) (int, error) {
 	}
 
 	now := time.Now().Format("2006-01-02 15:04:05")
+	var mirrors []store.SourceMirror
 
 	for _, src := range sources {
 		if prog != nil {
@@ -492,20 +493,23 @@ func (s *Syncer) RunEntraSyncProg(prog *progress.Progress) (int, error) {
 			dir = append(dir, s.GraphUserToDirectory(u))
 		}
 		mirror := DeriveMirrorUsers(dir)
-		if err := s.DB.PutSourceMirror("entra", src.ID, mirror); err != nil {
-			s.logger().Error("EntraID sync: write source mirror", "source", src.Description, "err", err)
-		}
+		mirrors = append(mirrors, store.SourceMirror{Kind: "entra", ID: src.ID, Users: mirror})
 
-		src.LastSync = now
-		if err := s.DB.PutEntraSource(src); err != nil {
-			s.logger().Error("EntraID sync: update LastSync", "source", src.Description, "err", err)
-		}
 		if prog != nil {
 			prog.Logf("   %d user(s), %d desk placement(s).", len(dir), len(mirror))
 			prog.Step("")
 		}
 	}
 
+	if err := s.DB.SyncSourceMirrors(mirrors); err != nil {
+		return 0, fmt.Errorf("writing EntraID source mirrors: %w", err)
+	}
+	for _, src := range sources {
+		src.LastSync = now
+		if err := s.DB.PutEntraSource(src); err != nil {
+			s.logger().Error("EntraID sync: update LastSync", "source", src.Description, "err", err)
+		}
+	}
 	count, err := s.RebuildEntraMirror()
 	if err != nil {
 		return count, err
@@ -519,8 +523,8 @@ func (s *Syncer) RunEntraSyncProg(prog *progress.Progress) (int, error) {
 }
 
 // rebuildEntraMirror recombines every enabled EntraID source's per-source mirror
-// into the shared EntraID mirror cache (combine-on-write). EntraID has no
-// change detection, so no changelog announcements are produced.
+// into the shared EntraID mirror cache (combine-on-write). Removal events are
+// recorded when the successfully fetched source snapshots are committed.
 func (s *Syncer) RebuildEntraMirror() (int, error) {
 	sources, err := s.DB.ListEntraSources()
 	if err != nil {

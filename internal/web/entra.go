@@ -192,8 +192,9 @@ func (app *Server) handleRestEntraSyncOne(w http.ResponseWriter, r *http.Request
 		dir = append(dir, app.dir.GraphUserToDirectory(u))
 	}
 	mirror := directory.DeriveMirrorUsers(dir)
-	if err := app.db.PutSourceMirror("entra", src.ID, mirror); err != nil {
-		http.Error(w, "writing EntraID mirror: "+err.Error(), http.StatusInternalServerError)
+	if err := app.db.SyncSourceMirrors([]store.SourceMirror{{Kind: "entra", ID: src.ID, Users: mirror}}); err != nil {
+		app.reqLogger(r).Error("writing EntraID source mirror", "err", err)
+		http.Error(w, "could not save directory", http.StatusInternalServerError)
 		return
 	}
 	count, err := app.dir.RebuildEntraMirror()

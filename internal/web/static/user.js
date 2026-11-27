@@ -3086,9 +3086,11 @@ function updateChangeTracker() {
 // buildChangeRow creates a single change list entry as a DOM node. User-supplied
 // fields (from the LDAP mirror) are inserted via textContent to stay XSS-safe.
 function buildChangeRow(c) {
-  var a = document.createElement('a');
+  var a = document.createElement(c.type === 'Removed' ? 'div' : 'a');
   a.className = 'changerow';
-  a.href = root + '?findme=' + encodeURIComponent(c.fullname || '');
+  if (c.type !== 'Removed') {
+    a.href = root + '?findme=' + encodeURIComponent(c.fullname || '');
+  }
 
   var av = document.createElement('div');
   av.className = 'changerow-avatar';
@@ -3103,9 +3105,9 @@ function buildChangeRow(c) {
   main.appendChild(name);
   var val = document.createElement('div');
   val.className = 'changerow-value';
-  val.textContent = c.newvalue || '';
+  val.textContent = c.type === 'Removed' ? 'Removed from map' : (c.newvalue || '');
   main.appendChild(val);
-  if (c.type === 'Title' && c.oldvalue) {
+  if ((c.type === 'Title' || c.type === 'Removed') && c.oldvalue) {
     var old = document.createElement('div');
     old.className = 'changerow-old';
     old.textContent = c.oldvalue;
@@ -3123,6 +3125,10 @@ function buildChangeRow(c) {
   if (c.type === 'Title') {
     type.className = 'changerow-type changerow-type-title';
     type.textContent = 'Title';
+  }
+  else if (c.type === 'Removed') {
+    type.className = 'changerow-type changerow-type-removed';
+    type.textContent = 'Removed';
   }
   else {
     type.className = 'changerow-type changerow-type-new';
@@ -3165,9 +3171,11 @@ function loadMoreChanges() {
   if (changesLoading || !changesHasMore) { return; }
   changesLoading = true;
   var reqToken = ++changesReqToken;
+  var includeRemoved = document.getElementById('changesIncludeRemoved');
   renderChanges();
   $.ajax({
-    url: 'rest/changes/?limit=' + changesPageSize + '&offset=' + changesOffset + '&q=' + encodeURIComponent(changesQuery),
+    url: 'rest/changes/?limit=' + changesPageSize + '&offset=' + changesOffset + '&q=' + encodeURIComponent(changesQuery)
+      + (includeRemoved && includeRemoved.checked ? '&includeRemoved=1' : ''),
     async: true,
     type: 'get',
     dataType: 'JSON',
@@ -3223,6 +3231,8 @@ function openChangesModal() {
   $("#settingspanel").hide();
   var search = document.getElementById('changesSearch');
   if (search) { search.value = ''; }
+  var includeRemoved = document.getElementById('changesIncludeRemoved');
+  if (includeRemoved) { includeRemoved.checked = false; }
   changesQuery = '';
   modal.style.display = 'flex';
   resetChangesList();

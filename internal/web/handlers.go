@@ -153,13 +153,17 @@ func (app *Server) serveAvatar(w http.ResponseWriter, r *http.Request) {
 
 // handleChanges renders the avatar/LDAP change-overview page (legacy changes.php).
 func (app *Server) handleChanges(w http.ResponseWriter, r *http.Request) {
-	if _, ok := app.currentSession(r); !ok {
+	sess, ok := app.currentSession(r)
+	if !ok {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
-	if err := app.tmpl.ExecuteTemplate(w, "changes.html", map[string]string{"AppTitle": app.appTitle()}); err != nil {
+	if err := app.tmpl.ExecuteTemplate(w, "changes.html", struct {
+		AppTitle          string
+		CanIncludeRemoved bool
+	}{app.appTitle(), app.permLevel(sess, "adminpanel") >= 2}); err != nil {
 		http.Error(w, "template error: "+err.Error(), http.StatusInternalServerError)
 	}
 }
